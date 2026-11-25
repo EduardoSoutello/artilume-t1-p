@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const path = require('path');
 const net = require('net');
 const http = require('http');
@@ -28,6 +28,18 @@ function createWindow() {
   } else {
     mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
   }
+
+    mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        shell.openExternal(url);
+      }
+    } catch {
+      // ignora URL invalida
+    }
+    return { action: 'deny' };
+  });
 
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -150,6 +162,15 @@ ipcMain.handle('artilume:tcp-disconnect', async () => {
     tcpSocket = null;
   }
   return { disconnected: true };
+});
+
+ipcMain.handle('artilume:open-external', async (_event, { url }) => {
+  const parsed = new URL(url);
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('Apenas links HTTP/HTTPS podem ser abertos externamente.');
+  }
+  await shell.openExternal(parsed.toString());
+  return { opened: true };
 });
 
 app.whenReady().then(() => {

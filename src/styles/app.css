@@ -625,3 +625,181 @@ html, body, #root {
   gap: 8px;
   flex-wrap: wrap;
 }
+.about-trigger {
+  border-color: rgba(0, 240, 255, 0.35);
+  color: #67e8f9;
+}
+
+.about-trigger:hover {
+  background: rgba(0, 240, 255, 0.12);
+  border-color: #00f0ff;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(5, 8, 14, 0.78);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 520px;
+  background: var(--panel);
+  border: 1px solid #334155;
+  border-radius: 12px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+  background: #131822;
+  border-bottom: 1px solid var(--border);
+}
+
+.modal-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tentak-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(0, 240, 255, 0.12);
+  border: 1px solid rgba(0, 240, 255, 0.45);
+  color: #00f0ff;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  font-size: 12px;
+}
+
+.modal-header h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.modal-subtitle {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.modal-body {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  line-height: 1.5;
+}
+
+.modal-body p {
+  margin: 0;
+  color: #cbd5e1;
+}
+
+.opensource-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  background: #0f141e;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.opensource-icon {
+  color: var(--accent);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.opensource-box strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text);
+}
+
+.opensource-box p {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.about-links {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.about-link-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 13px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.about-link-card:hover {
+  border-color: #00f0ff;
+  background: #141b26;
+}
+
+.link-icon.ig {
+  color: #f472b6;
+  flex-shrink: 0;
+}
+
+.link-icon.web {
+  color: #00f0ff;
+  flex-shrink: 0;
+}
+
+.link-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.link-text strong {
+  font-size: 13px;
+}
+
+.link-text span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.link-ext {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 18px;
+  background: #131822;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--muted);
+}

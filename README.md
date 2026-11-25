@@ -31,3 +31,9 @@ npm run android:sync
 ```
 
 Consulte [docs/ARTILUME_T1P_PROTOCOL.md](docs/ARTILUME_T1P_PROTOCOL.md) para detalhes do protocolo e segurança operacional.
+## Quem Somos
+
+Projeto desenvolvido pela **Tentak** (*Tecnologia e Criatividade*) com foco em ser compartilhado de forma **open-source** com a comunidade maker e de gravação a laser.
+
+- **Instagram:** [@tentak.tec](https://www.instagram.com/tentak.tec/)
+- **Site oficial:** [www.tentak.group](https://www.tentak.group)

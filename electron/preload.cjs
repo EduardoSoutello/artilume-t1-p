@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('artilumeDesktop', {
   platform: process.platform,
+  openExternal: (url) => ipcRenderer.invoke('artilume:open-external', { url }),
   httpCommand: (host, port, command) =>
     ipcRenderer.invoke('artilume:http-command', { host, port, command }),
   tcpConnect: (host, port) =>

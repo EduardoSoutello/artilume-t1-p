@@ -12,6 +12,7 @@ declare global {
   interface Window {
     artilumeDesktop?: {
       platform: string;
+      openExternal?: (url: string) => Promise<{ opened: boolean }>;
       httpCommand: (host: string, port: number, command: string) => Promise<{ statusCode: number; body: string }>;
       tcpConnect: (host: string, port: number) => Promise<{ connected: boolean }>;
       tcpSend: (line: string) => Promise<{ sent: boolean }>;

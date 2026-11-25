@@ -8,6 +8,7 @@ import {
   FlipVertical2,
   FolderOpen,
   ImagePlus,
+  Info,
   Lock,
   Redo2,
   Save,
@@ -43,6 +44,7 @@ import { CutsLayersPanel } from './components/CutsLayersPanel';
 import { LaserControlPanel } from './components/LaserControlPanel';
 import { GcodeConsolePanel } from './components/GcodeConsoleModal';
 import { RasterSettingsPanel } from './components/RasterSettingsPanel';
+import { AboutModal } from './components/AboutModal';
 
 const INITIAL_STATUS: MachineStatus = {
   state: 'Disconnected',
@@ -78,6 +80,7 @@ export const App: React.FC = () => {
   const [busy, setBusy] = useState<boolean>(false);
   const [tracing, setTracing] = useState<boolean>(false);
   const [showPreview, setShowPreview] = useState<boolean>(false);
+  const [showAbout, setShowAbout] = useState<boolean>(false);
   const [rasterMap, setRasterMap] = useState<Map<string, ProcessedRaster>>(() => new Map());
 
   const imageInputRef = useRef<HTMLInputElement | null>(null);
@@ -533,6 +536,9 @@ export const App: React.FC = () => {
           <button type="button" className="tb-btn" onClick={handleRedo} disabled={future.length === 0} title="Refazer (Ctrl+Y)">
             <Redo2 size={14} />
           </button>
+          <button type="button" className="tb-btn about-trigger" onClick={() => setShowAbout(true)} title="Quem Somos — Tentak">
+            <Info size={14} /> Quem Somos
+          </button>
         </div>
 
         {selectedShape && (
@@ -726,6 +732,8 @@ export const App: React.FC = () => {
           />
         </aside>
       </main>
+
+      <AboutModal isOpen={showAbout} onClose={() => setShowAbout(false)} />
     </div>
   );
 };
