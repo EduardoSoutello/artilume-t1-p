@@ -5,6 +5,7 @@ Este documento consolida as especificações técnicas levantadas sobre a gravad
 ## 1. Hardware e Firmware
 - **Controladora:** ESP32 (ecossistema Makerbase / **MKS Laser**).
 - **Firmware:** GRBL 1.1 / GRBL-ESP32 com modo laser (`$32=1`).
+- **Área Útil Padrão:** 150 × 200 mm (largura X = 150 mm, altura Y = 200 mm, ajustável no perfil da máquina).
 - **Módulo Laser:** Diodo 12W (controle PWM `S0` a `S1000`, modo dinâmico `M4` recomendado para cortes/gravações uniformes; `M3` para potência constante e enquadramento de baixa potência).
 - **Driver USB (Windows):** CH340 (Serial 115200 baud, 8N1).
 

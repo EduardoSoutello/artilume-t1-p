@@ -129,8 +129,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   };
 
   const gridLines: React.ReactNode[] = [];
-  for (let x = 0; x <= profile.workAreaWidthMm; x += 20) {
-    const major = x % 100 === 0;
+  for (let x = 0; x <= profile.workAreaWidthMm; x += 10) {
+    const major = x % 50 === 0;
     gridLines.push(
       <line
         key={`gx-${x}`}
@@ -139,12 +139,12 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         x2={x}
         y2={profile.workAreaHeightMm}
         stroke={major ? '#2c3444' : '#1d222d'}
-        strokeWidth={major ? 1.2 : 0.6}
+        strokeWidth={major ? 0.8 : 0.35}
       />
     );
   }
-  for (let y = 0; y <= profile.workAreaHeightMm; y += 20) {
-    const major = y % 100 === 0;
+  for (let y = 0; y <= profile.workAreaHeightMm; y += 10) {
+    const major = y % 50 === 0;
     gridLines.push(
       <line
         key={`gy-${y}`}
@@ -153,7 +153,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         x2={profile.workAreaWidthMm}
         y2={y}
         stroke={major ? '#2c3444' : '#1d222d'}
-        strokeWidth={major ? 1.2 : 0.6}
+        strokeWidth={major ? 0.8 : 0.35}
       />
     );
   }
@@ -177,7 +177,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
           ref={svgRef}
           className="laser-bed"
           viewBox={`0 0 ${profile.workAreaWidthMm} ${profile.workAreaHeightMm}`}
-          style={{ width: `${560 * zoom}px`, height: `${560 * zoom}px` }}
+          style={{ width: `${Math.round((520 * (profile.workAreaWidthMm / Math.max(profile.workAreaWidthMm, profile.workAreaHeightMm))) * zoom)}px`, height: `${Math.round((520 * (profile.workAreaHeightMm / Math.max(profile.workAreaWidthMm, profile.workAreaHeightMm))) * zoom)}px` }}
           onClick={handleCanvasClick}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -187,8 +187,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
           {gridLines}
 
           {/* Indicador de origem (0,0) */}
-          <circle cx={6} cy={profile.workAreaHeightMm - 6} r={4} fill="#22c55e" />
-          <text x={14} y={profile.workAreaHeightMm - 3} fill="#94a3b8" fontSize="10">0,0</text>
+          <circle cx={3} cy={profile.workAreaHeightMm - 3} r={2.2} fill="#22c55e" />
+          <text x={7} y={profile.workAreaHeightMm - 1.5} fill="#94a3b8" fontSize="6">0,0</text>
 
           {/* Formas na mesa */}
           {shapes.map((shape) => {

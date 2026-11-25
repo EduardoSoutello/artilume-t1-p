@@ -1,6 +1,6 @@
 # Artilume T1-P Studio
 
-Aplicativo estilo **LightBurn** (mobile **Android** e desktop **Windows**) para desenhar, configurar camadas de corte/gravação, gerar G-code GRBL 1.1 e controlar a gravadora a laser **Artilume T1-P (12W · ESP32 / MKS GRBL)**.
+Aplicativo estilo **LightBurn** (mobile **Android** e desktop **Windows**) para desenhar, configurar camadas de corte/gravação, gerar G-code GRBL 1.1 e controlar a gravadora a laser **Artilume T1-P (12W · área útil padrão 150 × 200 mm · ESP32 / MKS GRBL)**.
 
 ## Arquitetura unificada (Android + Windows)
 

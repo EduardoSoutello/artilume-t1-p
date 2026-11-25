@@ -1,3 +1,4 @@
+import { ARTILUME_T1P_PROFILE } from '../core/machineProfile';
 import type { ConnectionConfig } from '../types/grbl';
 import type { LaserTransport, TransportCallbacks } from './types';
 import { parseGrblStatusLine } from './types';
@@ -49,11 +50,11 @@ export class SimulatorTransport implements LaserTransport {
 
     if (xMatch) {
       const val = Number.parseFloat(xMatch[1]);
-      this.pos.x = Math.max(0, Math.min(400, isRelative ? this.pos.x + val : val));
+      this.pos.x = Math.max(0, Math.min(ARTILUME_T1P_PROFILE.workAreaWidthMm, isRelative ? this.pos.x + val : val));
     }
     if (yMatch) {
       const val = Number.parseFloat(yMatch[1]);
-      this.pos.y = Math.max(0, Math.min(400, isRelative ? this.pos.y + val : val));
+      this.pos.y = Math.max(0, Math.min(ARTILUME_T1P_PROFILE.workAreaHeightMm, isRelative ? this.pos.y + val : val));
     }
 
     this.callbacks?.onLine('ok');
