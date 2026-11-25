@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Artilume T1-P</string>
+    <string name="title_activity_main">Artilume T1-P</string>
+    <string name="package_name">com.artilume.t1p</string>
+    <string name="custom_url_scheme">com.artilume.t1p</string>
+</resources>
