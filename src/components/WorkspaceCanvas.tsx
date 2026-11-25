@@ -1,5 +1,11 @@
 import React, { useRef, useState } from 'react';
-import type { LaserLayer, MachineProfile, ToolMode, WorkspaceShape } from '../types/workspace';
+import type {
+  LaserLayer,
+  MachineProfile,
+  PreviewSegment,
+  ToolMode,
+  WorkspaceShape
+} from '../types/workspace';
 
 interface WorkspaceCanvasProps {
   profile: MachineProfile;
@@ -8,6 +14,8 @@ interface WorkspaceCanvasProps {
   selectedId: string | null;
   toolMode: ToolMode;
   laserPos: { x: number; y: number };
+  showPreview: boolean;
+  previewSegments: PreviewSegment[];
   onSelect: (id: string | null) => void;
   onAddShape: (shape: WorkspaceShape) => void;
   onMoveShape: (id: string, x: number, y: number) => void;
@@ -21,6 +29,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   selectedId,
   toolMode,
   laserPos,
+  showPreview,
+  previewSegments,
   onSelect,
   onAddShape,
   onMoveShape,
@@ -60,10 +70,10 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         id,
         type: 'rect',
         layerId: activeLayerId,
-        x: Math.max(0, pt.x - 25),
-        y: Math.max(0, pt.y - 15),
-        width: 50,
-        height: 30,
+        x: Math.max(0, pt.x - 20),
+        y: Math.max(0, pt.y - 12),
+        width: 40,
+        height: 24,
         label: 'Retângulo'
       });
     } else if (toolMode === 'ellipse') {
@@ -71,10 +81,10 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         id,
         type: 'ellipse',
         layerId: activeLayerId,
-        x: Math.max(0, pt.x - 20),
-        y: Math.max(0, pt.y - 20),
-        width: 40,
-        height: 40,
+        x: Math.max(0, pt.x - 15),
+        y: Math.max(0, pt.y - 15),
+        width: 30,
+        height: 30,
         label: 'Círculo'
       });
     } else if (toolMode === 'line') {
@@ -84,7 +94,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         layerId: activeLayerId,
         x: pt.x,
         y: pt.y,
-        width: 60,
+        width: 50,
         height: 0,
         label: 'Linha'
       });
@@ -95,10 +105,10 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         layerId: activeLayerId,
         x: pt.x,
         y: pt.y,
-        width: 55,
-        height: 16,
+        width: 48,
+        height: 14,
         text: 'ARTILUME',
-        fontSizeMm: 12,
+        fontSizeMm: 11,
         label: 'Texto'
       });
     }
@@ -119,8 +129,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     const pt = clientToMm(e.clientX, e.clientY);
     onMoveShape(
       draggingId,
-      Math.max(0, Math.min(profile.workAreaWidthMm - 5, pt.x - dragOffset.dx)),
-      Math.max(0, Math.min(profile.workAreaHeightMm - 5, pt.y - dragOffset.dy))
+      Math.max(0, Math.min(profile.workAreaWidthMm - 2, pt.x - dragOffset.dx)),
+      Math.max(0, Math.min(profile.workAreaHeightMm - 2, pt.y - dragOffset.dy))
     );
   };
 
@@ -160,15 +170,38 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
 
   const toSvgY = (mmY: number) => profile.workAreaHeightMm - mmY;
 
+  const shapeTransformAttr = (shape: WorkspaceShape) => {
+    const cx = shape.x + shape.width / 2;
+    const cy = toSvgY(shape.y + shape.height / 2);
+    const parts: string[] = [];
+    if (shape.rotation) {
+      parts.push(`rotate(${-shape.rotation} ${cx} ${cy})`);
+    }
+    if (shape.flipX || shape.flipY) {
+      parts.push(`translate(${cx} ${cy}) scale(${shape.flipX ? -1 : 1} ${shape.flipY ? -1 : 1}) translate(${-cx} ${-cy})`);
+    }
+    return parts.join(' ') || undefined;
+  };
+
+  // Limita segmentos no SVG para manter 60fps em imagens raster densas
+  const renderedPreview =
+    previewSegments.length > 4000
+      ? previewSegments.filter((_, idx) => idx % Math.ceil(previewSegments.length / 4000) === 0)
+      : previewSegments;
+
   return (
     <div className="canvas-wrapper">
       <div className="canvas-hud">
         <span>Mesa: {profile.workAreaWidthMm} × {profile.workAreaHeightMm} mm</span>
-        <span>Origem: Inferior Esquerda (0, 0)</span>
+        <span>
+          {showPreview
+            ? `Preview Ativo (${previewSegments.length} segmentos · vermelho=laser · azul=deslocamento)`
+            : 'Origem: Inferior Esquerda (0, 0)'}
+        </span>
         <div className="zoom-controls">
           <button type="button" onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))}>-</button>
           <span>{Math.round(zoom * 100)}%</span>
-          <button type="button" onClick={() => setZoom((z) => Math.min(2, +(z + 0.15).toFixed(2)))}>+</button>
+          <button type="button" onClick={() => setZoom((z) => Math.min(2.2, +(z + 0.15).toFixed(2)))}>+</button>
         </div>
       </div>
 
@@ -177,7 +210,10 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
           ref={svgRef}
           className="laser-bed"
           viewBox={`0 0 ${profile.workAreaWidthMm} ${profile.workAreaHeightMm}`}
-          style={{ width: `${Math.round((520 * (profile.workAreaWidthMm / Math.max(profile.workAreaWidthMm, profile.workAreaHeightMm))) * zoom)}px`, height: `${Math.round((520 * (profile.workAreaHeightMm / Math.max(profile.workAreaWidthMm, profile.workAreaHeightMm))) * zoom)}px` }}
+          style={{
+            width: `${Math.round(520 * (profile.workAreaWidthMm / Math.max(profile.workAreaWidthMm, profile.workAreaHeightMm)) * zoom)}px`,
+            height: `${Math.round(520 * (profile.workAreaHeightMm / Math.max(profile.workAreaWidthMm, profile.workAreaHeightMm)) * zoom)}px`
+          }}
           onClick={handleCanvasClick}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -186,17 +222,16 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
           <rect width={profile.workAreaWidthMm} height={profile.workAreaHeightMm} fill="#0e1117" />
           {gridLines}
 
-          {/* Indicador de origem (0,0) */}
           <circle cx={3} cy={profile.workAreaHeightMm - 3} r={2.2} fill="#22c55e" />
           <text x={7} y={profile.workAreaHeightMm - 1.5} fill="#94a3b8" fontSize="6">0,0</text>
 
-          {/* Formas na mesa */}
           {shapes.map((shape) => {
             const layer = layerMap.get(shape.layerId);
             const stroke = layer?.color || '#38bdf8';
             const fill = layer?.mode === 'fill' ? `${stroke}33` : 'transparent';
             const isSelected = shape.id === selectedId;
             const opacity = layer?.enabled === false ? 0.25 : 1;
+            const transform = shapeTransformAttr(shape);
 
             if (shape.type === 'rect') {
               const svgY = toSvgY(shape.y + shape.height);
@@ -204,6 +239,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 <g
                   key={shape.id}
                   opacity={opacity}
+                  transform={transform}
                   onPointerDown={(e) => handlePointerDownShape(e, shape)}
                   style={{ cursor: toolMode === 'select' ? 'move' : 'crosshair' }}
                 >
@@ -214,8 +250,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                     height={shape.height}
                     fill={fill}
                     stroke={stroke}
-                    strokeWidth={isSelected ? 2.4 : 1.5}
-                    strokeDasharray={isSelected ? '6 3' : undefined}
+                    strokeWidth={isSelected ? 1.6 : 1}
+                    strokeDasharray={isSelected ? '4 2' : undefined}
                   />
                 </g>
               );
@@ -228,6 +264,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 <g
                   key={shape.id}
                   opacity={opacity}
+                  transform={transform}
                   onPointerDown={(e) => handlePointerDownShape(e, shape)}
                   style={{ cursor: toolMode === 'select' ? 'move' : 'crosshair' }}
                 >
@@ -238,8 +275,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                     ry={Math.abs(shape.height) / 2}
                     fill={fill}
                     stroke={stroke}
-                    strokeWidth={isSelected ? 2.4 : 1.5}
-                    strokeDasharray={isSelected ? '6 3' : undefined}
+                    strokeWidth={isSelected ? 1.6 : 1}
+                    strokeDasharray={isSelected ? '4 2' : undefined}
                   />
                 </g>
               );
@@ -250,6 +287,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 <g
                   key={shape.id}
                   opacity={opacity}
+                  transform={transform}
                   onPointerDown={(e) => handlePointerDownShape(e, shape)}
                   style={{ cursor: toolMode === 'select' ? 'move' : 'crosshair' }}
                 >
@@ -259,7 +297,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                     x2={shape.x + shape.width}
                     y2={toSvgY(shape.y + shape.height)}
                     stroke={stroke}
-                    strokeWidth={isSelected ? 3 : 2}
+                    strokeWidth={isSelected ? 2 : 1.3}
                   />
                 </g>
               );
@@ -271,6 +309,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 <g
                   key={shape.id}
                   opacity={opacity}
+                  transform={transform}
                   onPointerDown={(e) => handlePointerDownShape(e, shape)}
                   style={{ cursor: toolMode === 'select' ? 'move' : 'crosshair' }}
                 >
@@ -281,12 +320,12 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                     height={shape.height}
                     fill={fill}
                     stroke={isSelected ? '#ffffff' : `${stroke}66`}
-                    strokeWidth={isSelected ? 1.6 : 0.8}
-                    strokeDasharray="4 2"
+                    strokeWidth={isSelected ? 1.2 : 0.6}
+                    strokeDasharray="3 2"
                   />
                   <text
                     x={shape.x + 2}
-                    y={svgY - 3}
+                    y={svgY - 2.5}
                     fill={stroke}
                     fontSize={shape.fontSizeMm}
                     fontWeight="bold"
@@ -297,14 +336,113 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
               );
             }
 
+            if (shape.type === 'path') {
+              let maxPx = 0;
+              let maxPy = 0;
+              for (const pl of shape.polylines) {
+                for (const p of pl) {
+                  maxPx = Math.max(maxPx, p.x);
+                  maxPy = Math.max(maxPy, p.y);
+                }
+              }
+              const sx = maxPx > 0 ? shape.width / maxPx : 1;
+              const sy = maxPy > 0 ? shape.height / maxPy : 1;
+              const svgYTop = toSvgY(shape.y + shape.height);
+
+              return (
+                <g
+                  key={shape.id}
+                  opacity={opacity}
+                  transform={transform}
+                  onPointerDown={(e) => handlePointerDownShape(e, shape)}
+                  style={{ cursor: toolMode === 'select' ? 'move' : 'crosshair' }}
+                >
+                  {isSelected && (
+                    <rect
+                      x={shape.x}
+                      y={svgYTop}
+                      width={shape.width}
+                      height={shape.height}
+                      fill="transparent"
+                      stroke="#ffffff"
+                      strokeWidth={0.7}
+                      strokeDasharray="3 2"
+                    />
+                  )}
+                  {shape.polylines.map((pl, idx) => (
+                    <polyline
+                      key={idx}
+                      fill={fill}
+                      stroke={stroke}
+                      strokeWidth={isSelected ? 1.2 : 0.85}
+                      points={pl
+                        .map((p) => `${(shape.x + p.x * sx).toFixed(2)},${toSvgY(shape.y + p.y * sy).toFixed(2)}`)
+                        .join(' ')}
+                    />
+                  ))}
+                </g>
+              );
+            }
+
+            if (shape.type === 'image') {
+              const svgY = toSvgY(shape.y + shape.height);
+              return (
+                <g
+                  key={shape.id}
+                  opacity={opacity}
+                  transform={transform}
+                  onPointerDown={(e) => handlePointerDownShape(e, shape)}
+                  style={{ cursor: toolMode === 'select' ? 'move' : 'crosshair' }}
+                >
+                  <image
+                    href={shape.previewDataUrl || shape.dataUrl}
+                    x={shape.x}
+                    y={svgY}
+                    width={shape.width}
+                    height={shape.height}
+                    preserveAspectRatio="none"
+                  />
+                  <rect
+                    x={shape.x}
+                    y={svgY}
+                    width={shape.width}
+                    height={shape.height}
+                    fill="none"
+                    stroke={isSelected ? '#f97316' : '#475569'}
+                    strokeWidth={isSelected ? 1.4 : 0.7}
+                    strokeDasharray={isSelected ? '4 2' : undefined}
+                  />
+                </g>
+              );
+            }
+
             return null;
           })}
 
+          {/* Camada de Preview do Percurso do Laser */}
+          {showPreview && (
+            <g pointerEvents="none">
+              {renderedPreview.map((seg, idx) => (
+                <line
+                  key={idx}
+                  x1={seg.x1}
+                  y1={toSvgY(seg.y1)}
+                  x2={seg.x2}
+                  y2={toSvgY(seg.y2)}
+                  stroke={seg.kind === 'travel' ? '#38bdf8' : '#ef4444'}
+                  strokeOpacity={seg.kind === 'travel' ? 0.5 : Math.max(0.35, seg.powerRatio)}
+                  strokeWidth={seg.kind === 'travel' ? 0.45 : 0.7}
+                  strokeDasharray={seg.kind === 'travel' ? '2 1.5' : undefined}
+                />
+              ))}
+            </g>
+          )}
+
           {/* Mira da cabeça do laser */}
-          <g transform={`translate(${laserPos.x}, ${toSvgY(laserPos.y)})`}>
-            <circle r={5} fill="none" stroke="#f43f5e" strokeWidth={1.6} />
-            <line x1={-8} y1={0} x2={8} y2={0} stroke="#f43f5e" strokeWidth={1.2} />
-            <line x1={0} y1={-8} x2={0} y2={8} stroke="#f43f5e" strokeWidth={1.2} />
+          <g transform={`translate(${laserPos.x}, ${toSvgY(laserPos.y)})`} pointerEvents="none">
+            <circle r={3.5} fill="none" stroke="#f43f5e" strokeWidth={1.1} />
+            <line x1={-6} y1={0} x2={6} y2={0} stroke="#f43f5e" strokeWidth={0.8} />
+            <line x1={0} y1={-6} x2={0} y2={6} stroke="#f43f5e" strokeWidth={0.8} />
           </g>
         </svg>
       </div>

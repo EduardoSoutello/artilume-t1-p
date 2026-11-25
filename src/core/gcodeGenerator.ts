@@ -1,9 +1,18 @@
-import type { BoundingBox, LaserLayer, MachineProfile, WorkspaceShape } from '../types/workspace';
+import type {
+  BoundingBox,
+  LaserLayer,
+  MachineProfile,
+  Point2D,
+  PreviewSegment,
+  WorkspaceShape
+} from '../types/workspace';
+import { generateRasterGcode, type ProcessedRaster } from './rasterEngine';
 
 export interface GcodeGenerationResult {
   gcode: string;
   lines: string[];
   bounds: BoundingBox | null;
+  previewSegments: PreviewSegment[];
   estimatedDistanceMm: number;
   estimatedDurationSeconds: number;
 }
@@ -16,6 +25,25 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
+export function transformLocalPoint(
+  pt: Point2D,
+  shape: Pick<WorkspaceShape, 'x' | 'y' | 'width' | 'height' | 'rotation' | 'flipX' | 'flipY'>
+): Point2D {
+  let lx = shape.flipX ? shape.width - pt.x : pt.x;
+  let ly = shape.flipY ? shape.height - pt.y : pt.y;
+  const rotDeg = shape.rotation || 0;
+  if (rotDeg !== 0) {
+    const rad = (rotDeg * Math.PI) / 180;
+    const cx = shape.width / 2;
+    const cy = shape.height / 2;
+    const dx = lx - cx;
+    const dy = ly - cy;
+    lx = cx + dx * Math.cos(rad) - dy * Math.sin(rad);
+    ly = cy + dx * Math.sin(rad) + dy * Math.cos(rad);
+  }
+  return { x: shape.x + lx, y: shape.y + ly };
+}
+
 export function computeBounds(shapes: WorkspaceShape[]): BoundingBox | null {
   if (shapes.length === 0) return null;
   let minX = Infinity;
@@ -24,23 +52,28 @@ export function computeBounds(shapes: WorkspaceShape[]): BoundingBox | null {
   let maxY = -Infinity;
 
   for (const s of shapes) {
-    const x1 = Math.min(s.x, s.x + s.width);
-    const x2 = Math.max(s.x, s.x + s.width);
-    const y1 = Math.min(s.y, s.y + s.height);
-    const y2 = Math.max(s.y, s.y + s.height);
-    minX = Math.min(minX, x1);
-    minY = Math.min(minY, y1);
-    maxX = Math.max(maxX, x2);
-    maxY = Math.max(maxY, y2);
+    const corners: Point2D[] = [
+      { x: 0, y: 0 },
+      { x: s.width, y: 0 },
+      { x: s.width, y: s.height },
+      { x: 0, y: s.height }
+    ];
+    for (const c of corners) {
+      const p = transformLocalPoint(c, s);
+      minX = Math.min(minX, p.x);
+      minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x);
+      maxY = Math.max(maxY, p.y);
+    }
   }
 
   return {
-    minX,
-    minY,
-    maxX,
-    maxY,
-    width: Math.max(0, maxX - minX),
-    height: Math.max(0, maxY - minY)
+    minX: +minX.toFixed(2),
+    minY: +minY.toFixed(2),
+    maxX: +maxX.toFixed(2),
+    maxY: +maxY.toFixed(2),
+    width: +Math.max(0, maxX - minX).toFixed(2),
+    height: +Math.max(0, maxY - minY).toFixed(2)
   };
 }
 
@@ -52,6 +85,11 @@ export function generateFrameGcode(
   const bounds = computeBounds(shapes);
   if (!bounds) return [];
 
+  const minX = clamp(bounds.minX, 0, profile.workAreaWidthMm);
+  const minY = clamp(bounds.minY, 0, profile.workAreaHeightMm);
+  const maxX = clamp(bounds.maxX, 0, profile.workAreaWidthMm);
+  const maxY = clamp(bounds.maxY, 0, profile.workAreaHeightMm);
+
   const sVal = laserOn
     ? Math.round((clamp(profile.framePowerPercent, 0, 5) / 100) * profile.maxSpindleS)
     : 0;
@@ -62,7 +100,7 @@ export function generateFrameGcode(
     'G21 ; milimetros',
     'G90 ; coordenadas absolutas',
     'M5 ; garantir laser desligado',
-    `G0 X${fmt(bounds.minX)} Y${fmt(bounds.minY)}`
+    `G0 X${fmt(minX)} Y${fmt(minY)}`
   ];
 
   if (laserOn && sVal > 0) {
@@ -70,24 +108,77 @@ export function generateFrameGcode(
   }
 
   lines.push(
-    `G1 X${fmt(bounds.maxX)} Y${fmt(bounds.minY)} F${fVal}`,
-    `G1 X${fmt(bounds.maxX)} Y${fmt(bounds.maxY)} F${fVal}`,
-    `G1 X${fmt(bounds.minX)} Y${fmt(bounds.maxY)} F${fVal}`,
-    `G1 X${fmt(bounds.minX)} Y${fmt(bounds.minY)} F${fVal}`,
+    `G1 X${fmt(maxX)} Y${fmt(minY)} F${fVal}`,
+    `G1 X${fmt(maxX)} Y${fmt(maxY)} F${fVal}`,
+    `G1 X${fmt(minX)} Y${fmt(maxY)} F${fVal}`,
+    `G1 X${fmt(minX)} Y${fmt(minY)} F${fVal}`,
     'M5 ; desligar laser'
   );
 
   return lines;
 }
 
+/**
+ * Gera segmentos de hachura horizontal (scanline fill) para um conjunto de polilinhas fechadas.
+ */
+function buildScanlineFillSegments(polylines: Point2D[][], stepMm = 0.35): Array<[Point2D, Point2D]> {
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const poly of polylines) {
+    for (const p of poly) {
+      minY = Math.min(minY, p.y);
+      maxY = Math.max(maxY, p.y);
+    }
+  }
+  if (!Number.isFinite(minY) || maxY <= minY) return [];
+
+  const result: Array<[Point2D, Point2D]> = [];
+  let flip = false;
+
+  for (let y = minY + stepMm / 2; y <= maxY; y += stepMm) {
+    const xs: number[] = [];
+    for (const poly of polylines) {
+      for (let i = 0; i < poly.length - 1; i++) {
+        const a = poly[i];
+        const b = poly[i + 1];
+        if ((a.y <= y && b.y > y) || (b.y <= y && a.y > y)) {
+          const t = (y - a.y) / (b.y - a.y);
+          xs.push(a.x + t * (b.x - a.x));
+        }
+      }
+    }
+    xs.sort((a, b) => a - b);
+    const rowSegs: Array<[Point2D, Point2D]> = [];
+    for (let i = 0; i + 1 < xs.length; i += 2) {
+      rowSegs.push([
+        { x: xs[i], y },
+        { x: xs[i + 1], y }
+      ]);
+    }
+    if (flip) {
+      rowSegs.reverse();
+      for (const seg of rowSegs) {
+        result.push([seg[1], seg[0]]);
+      }
+    } else {
+      result.push(...rowSegs);
+    }
+    flip = !flip;
+  }
+
+  return result;
+}
+
 export function generateJobGcode(
   shapes: WorkspaceShape[],
   layers: LaserLayer[],
-  profile: MachineProfile
+  profile: MachineProfile,
+  rasterMap?: Map<string, ProcessedRaster>
 ): GcodeGenerationResult {
   const layerMap = new Map(layers.map((l) => [l.id, l]));
   const activeShapes = shapes.filter((s) => layerMap.get(s.layerId)?.enabled);
   const bounds = computeBounds(activeShapes);
+  const previewSegments: PreviewSegment[] = [];
 
   const lines: string[] = [
     `; Gerado por Artilume T1-P Studio`,
@@ -109,20 +200,36 @@ export function generateJobGcode(
     const dist = Math.hypot(cx - curX, cy - curY);
     totalDistanceMm += dist;
     totalMinutes += dist / 4000;
+    if (dist > 0.01) {
+      previewSegments.push({ x1: curX, y1: curY, x2: cx, y2: cy, kind: 'travel', powerRatio: 0 });
+    }
     curX = cx;
     curY = cy;
     lines.push(`G0 X${fmt(cx)} Y${fmt(cy)}`);
   };
 
-  const moveCut = (x: number, y: number, feed: number) => {
+  const moveCut = (x: number, y: number, feed: number, powerRatio: number) => {
     const cx = clamp(x, 0, profile.workAreaWidthMm);
     const cy = clamp(y, 0, profile.workAreaHeightMm);
     const dist = Math.hypot(cx - curX, cy - curY);
     totalDistanceMm += dist;
     totalMinutes += dist / Math.max(50, feed);
+    if (dist > 0.01) {
+      previewSegments.push({ x1: curX, y1: curY, x2: cx, y2: cy, kind: 'cut', powerRatio });
+    }
     curX = cx;
     curY = cy;
     lines.push(`G1 X${fmt(cx)} Y${fmt(cy)} F${Math.round(feed)}`);
+  };
+
+  const emitPolyline = (pts: Point2D[], sValue: number, feed: number, powerRatio: number) => {
+    if (pts.length < 2) return;
+    moveRapid(pts[0].x, pts[0].y);
+    lines.push(`M4 S${sValue}`);
+    for (let i = 1; i < pts.length; i++) {
+      moveCut(pts[i].x, pts[i].y, feed, powerRatio);
+    }
+    lines.push('M5');
   };
 
   for (const layer of layers) {
@@ -130,58 +237,108 @@ export function generateJobGcode(
     const layerShapes = activeShapes.filter((s) => s.layerId === layer.id);
     if (layerShapes.length === 0) continue;
 
-    const sValue = Math.round((clamp(layer.powerPercent, 0, 100) / 100) * profile.maxSpindleS);
+    const powerRatio = clamp(layer.powerPercent, 0, 100) / 100;
+    const sValue = Math.round(powerRatio * profile.maxSpindleS);
     const passes = Math.max(1, Math.round(layer.passes));
 
-    lines.push(`; --- Camada ${layer.code}: ${layer.name} (${layer.mode}, ${layer.powerPercent}%, ${layer.speedMmMin}mm/min, ${passes}x) ---`);
+    lines.push(
+      `; --- Camada ${layer.code}: ${layer.name} (${layer.mode}, ${layer.powerPercent}%, ${layer.speedMmMin}mm/min, ${passes}x) ---`
+    );
 
     for (let pass = 1; pass <= passes; pass++) {
       lines.push(`; Passe ${pass}/${passes}`);
       for (const shape of layerShapes) {
+        if (shape.type === 'image') {
+          const processed = rasterMap?.get(shape.id);
+          if (!processed) {
+            lines.push(`; Imagem "${shape.label || shape.id}" aguardando processamento raster`);
+            continue;
+          }
+          const rasterOut = generateRasterGcode(processed, shape, layer, profile);
+          lines.push(...rasterOut.lines);
+          previewSegments.push(...rasterOut.previewSegments);
+          totalDistanceMm += rasterOut.distanceMm;
+          totalMinutes += rasterOut.durationMinutes;
+          const lastSeg = rasterOut.previewSegments[rasterOut.previewSegments.length - 1];
+          if (lastSeg) {
+            curX = lastSeg.x2;
+            curY = lastSeg.y2;
+          }
+          continue;
+        }
+
         if (shape.type === 'rect' || shape.type === 'text') {
-          const x1 = shape.x;
-          const y1 = shape.y;
-          const x2 = shape.x + shape.width;
-          const y2 = shape.y + shape.height;
+          const poly = [
+            transformLocalPoint({ x: 0, y: 0 }, shape),
+            transformLocalPoint({ x: shape.width, y: 0 }, shape),
+            transformLocalPoint({ x: shape.width, y: shape.height }, shape),
+            transformLocalPoint({ x: 0, y: shape.height }, shape),
+            transformLocalPoint({ x: 0, y: 0 }, shape)
+          ];
 
           if (layer.mode === 'fill') {
-            const stepMm = 0.4;
-            let flip = false;
-            for (let y = y1; y <= y2; y += stepMm) {
-              moveRapid(flip ? x2 : x1, y);
-              lines.push(`M4 S${sValue}`);
-              moveCut(flip ? x1 : x2, y, layer.speedMmMin);
-              lines.push('M5');
-              flip = !flip;
+            const fillSegs = buildScanlineFillSegments([poly], 0.4);
+            for (const [a, b] of fillSegs) {
+              emitPolyline([a, b], sValue, layer.speedMmMin, powerRatio);
             }
           } else {
-            moveRapid(x1, y1);
-            lines.push(`M4 S${sValue}`);
-            moveCut(x2, y1, layer.speedMmMin);
-            moveCut(x2, y2, layer.speedMmMin);
-            moveCut(x1, y2, layer.speedMmMin);
-            moveCut(x1, y1, layer.speedMmMin);
-            lines.push('M5');
+            emitPolyline(poly, sValue, layer.speedMmMin, powerRatio);
           }
         } else if (shape.type === 'line') {
-          moveRapid(shape.x, shape.y);
-          lines.push(`M4 S${sValue}`);
-          moveCut(shape.x + shape.width, shape.y + shape.height, layer.speedMmMin);
-          lines.push('M5');
+          const a = transformLocalPoint({ x: 0, y: 0 }, shape);
+          const b = transformLocalPoint({ x: shape.width, y: shape.height }, shape);
+          emitPolyline([a, b], sValue, layer.speedMmMin, powerRatio);
         } else if (shape.type === 'ellipse') {
-          const cx = shape.x + shape.width / 2;
-          const cy = shape.y + shape.height / 2;
+          const cx = shape.width / 2;
+          const cy = shape.height / 2;
           const rx = Math.abs(shape.width) / 2;
           const ry = Math.abs(shape.height) / 2;
           const segments = 36;
-
-          moveRapid(cx + rx, cy);
-          lines.push(`M4 S${sValue}`);
-          for (let i = 1; i <= segments; i++) {
+          const poly: Point2D[] = [];
+          for (let i = 0; i <= segments; i++) {
             const angle = (i / segments) * Math.PI * 2;
-            moveCut(cx + Math.cos(angle) * rx, cy + Math.sin(angle) * ry, layer.speedMmMin);
+            poly.push(
+              transformLocalPoint(
+                { x: cx + Math.cos(angle) * rx, y: cy + Math.sin(angle) * ry },
+                shape
+              )
+            );
           }
-          lines.push('M5');
+          if (layer.mode === 'fill') {
+            const fillSegs = buildScanlineFillSegments([poly], 0.4);
+            for (const [a, b] of fillSegs) {
+              emitPolyline([a, b], sValue, layer.speedMmMin, powerRatio);
+            }
+          } else {
+            emitPolyline(poly, sValue, layer.speedMmMin, powerRatio);
+          }
+        } else if (shape.type === 'path') {
+          // Escala polilinhas caso width/height tenham sido redimensionados
+          let maxPx = 0;
+          let maxPy = 0;
+          for (const pl of shape.polylines) {
+            for (const pt of pl) {
+              maxPx = Math.max(maxPx, pt.x);
+              maxPy = Math.max(maxPy, pt.y);
+            }
+          }
+          const sx = maxPx > 0 ? shape.width / maxPx : 1;
+          const sy = maxPy > 0 ? shape.height / maxPy : 1;
+
+          const worldPolys = shape.polylines.map((pl) =>
+            pl.map((pt) => transformLocalPoint({ x: pt.x * sx, y: pt.y * sy }, shape))
+          );
+
+          if (layer.mode === 'fill') {
+            const fillSegs = buildScanlineFillSegments(worldPolys, 0.35);
+            for (const [a, b] of fillSegs) {
+              emitPolyline([a, b], sValue, layer.speedMmMin, powerRatio);
+            }
+          } else {
+            for (const wp of worldPolys) {
+              emitPolyline(wp, sValue, layer.speedMmMin, powerRatio);
+            }
+          }
         }
       }
     }
@@ -193,6 +350,7 @@ export function generateJobGcode(
     gcode: lines.join('\n'),
     lines,
     bounds,
+    previewSegments,
     estimatedDistanceMm: Math.round(totalDistanceMm * 10) / 10,
     estimatedDurationSeconds: Math.max(1, Math.round(totalMinutes * 60))
   };

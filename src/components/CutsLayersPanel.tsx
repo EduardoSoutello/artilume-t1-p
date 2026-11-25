@@ -1,4 +1,5 @@
 import React from 'react';
+import { MATERIAL_PRESETS_12W } from '../core/materialPresets';
 import type { CutMode, LaserLayer } from '../types/workspace';
 
 interface CutsLayersPanelProps {
@@ -14,12 +15,36 @@ export const CutsLayersPanel: React.FC<CutsLayersPanelProps> = ({
   onSelectLayer,
   onUpdateLayer
 }) => {
+  const handleApplyPreset = (presetId: string) => {
+    const preset = MATERIAL_PRESETS_12W.find((p) => p.id === presetId);
+    if (!preset) return;
+    onUpdateLayer(activeLayerId, {
+      name: preset.name,
+      mode: preset.mode,
+      speedMmMin: preset.speedMmMin,
+      powerPercent: preset.powerPercent,
+      passes: preset.passes
+    });
+  };
+
   return (
     <section className="panel-card">
       <div className="panel-header">
         <h3>Cortes / Camadas</h3>
-        <span className="badge">Estilo LightBurn</span>
+        <span className="badge">Presets 12W</span>
       </div>
+
+      <label className="field">
+        <span>Aplicar Preset na Camada Ativa</span>
+        <select defaultValue="" onChange={(e) => handleApplyPreset(e.target.value)}>
+          <option value="" disabled>Escolher material (Artilume 12W)...</option>
+          {MATERIAL_PRESETS_12W.map((preset) => (
+            <option key={preset.id} value={preset.id}>
+              {preset.name} ({preset.speedMmMin}mm/m · {preset.powerPercent}% · {preset.passes}x)
+            </option>
+          ))}
+        </select>
+      </label>
 
       <div className="layers-list">
         {layers.map((layer) => (
