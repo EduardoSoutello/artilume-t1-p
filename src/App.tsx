@@ -84,6 +84,9 @@ export const App: React.FC = () => {
   const [rasterMap, setRasterMap] = useState<Map<string, ProcessedRaster>>(() => new Map());
 
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const transformSnapshotRef = useRef<WorkspaceShape[] | null>(null);
+  const shapesRef = useRef<WorkspaceShape[]>(shapes);
+  shapesRef.current = shapes;
   const vectorInputRef = useRef<HTMLInputElement | null>(null);
   const projectInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -191,6 +194,15 @@ export const App: React.FC = () => {
     },
     [appendLog]
   );
+
+  // Processa imagens iniciais (ex.: Logo Tentak) ao abrir o app
+  useEffect(() => {
+    INITIAL_SHAPES.forEach((shape) => {
+      if (shape.type === 'image') {
+        void processImageShape(shape);
+      }
+    });
+  }, [processImageShape]);
 
   // Carrega imagem de demonstracao ou arquivo selecionado (PNG, JPG, WebP, BMP)
   const handleImportImageFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -323,15 +335,20 @@ export const App: React.FC = () => {
   const handleResizeSelected = (axis: 'width' | 'height', value: number) => {
     if (!selectedShape) return;
     const clean = Math.max(1, value);
+    let patch: Partial<WorkspaceShape>;
     if (selectedShape.lockAspect && selectedShape.width > 0 && selectedShape.height > 0) {
       const ratio = selectedShape.width / selectedShape.height;
       if (axis === 'width') {
-        updateSelectedShape({ width: clean, height: +(clean / ratio).toFixed(1) });
+        patch = { width: clean, height: +(clean / ratio).toFixed(1) };
       } else {
-        updateSelectedShape({ height: clean, width: +(clean * ratio).toFixed(1) });
+        patch = { height: clean, width: +(clean * ratio).toFixed(1) };
       }
     } else {
-      updateSelectedShape({ [axis]: clean });
+      patch = { [axis]: clean };
+    }
+    updateSelectedShape(patch);
+    if (selectedShape.type === 'image') {
+      void processImageShape({ ...selectedShape, ...patch } as ImageShape);
     }
   };
 
@@ -678,8 +695,31 @@ export const App: React.FC = () => {
             commitShapes((prev) => [...prev, shape]);
             setToolMode('select');
           }}
-          onMoveShape={(id, x, y) => {
-            setShapes((prev) => prev.map((s) => (s.id === id ? { ...s, x, y } : s)));
+          onTransformStart={() => {
+            transformSnapshotRef.current = shapesRef.current;
+          }}
+          onTransformShape={(id, rect) => {
+            setShapes((prev) =>
+              prev.map((s) =>
+                s.id === id
+                  ? { ...s, x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+                  : s
+              )
+            );
+          }}
+          onTransformEnd={(id, mode) => {
+            if (transformSnapshotRef.current) {
+              const snapshot = transformSnapshotRef.current;
+              setPast((h) => [...h.slice(-29), snapshot]);
+              setFuture([]);
+              transformSnapshotRef.current = null;
+            }
+            if (mode === 'resize') {
+              const target = shapesRef.current.find((s) => s.id === id);
+              if (target && target.type === 'image') {
+                void processImageShape(target);
+              }
+            }
           }}
         />
 

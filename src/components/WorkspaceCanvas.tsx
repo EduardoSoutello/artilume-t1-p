@@ -1,4 +1,10 @@
-import React, { useRef, useState } from 'react';
+﻿import React, { useRef, useState } from 'react';
+import {
+  computeMovedRect,
+  computeResizedRect,
+  type RectMm,
+  type ResizeHandle
+} from '../core/canvasTransform';
 import type {
   LaserLayer,
   MachineProfile,
@@ -18,9 +24,33 @@ interface WorkspaceCanvasProps {
   previewSegments: PreviewSegment[];
   onSelect: (id: string | null) => void;
   onAddShape: (shape: WorkspaceShape) => void;
-  onMoveShape: (id: string, x: number, y: number) => void;
+  onTransformStart: (id: string) => void;
+  onTransformShape: (id: string, next: RectMm) => void;
+  onTransformEnd: (id: string, mode: 'move' | 'resize') => void;
   activeLayerId: string;
 }
+
+interface ActiveInteraction {
+  mode: 'move' | 'resize';
+  shapeId: string;
+  handle?: ResizeHandle;
+  pointerId: number;
+  startClientMm: { x: number; y: number };
+  startRect: RectMm;
+  lockAspect: boolean;
+  moved: boolean;
+}
+
+const HANDLE_CURSORS: Record<ResizeHandle, string> = {
+  nw: 'nwse-resize',
+  se: 'nwse-resize',
+  ne: 'nesw-resize',
+  sw: 'nesw-resize',
+  n: 'ns-resize',
+  s: 'ns-resize',
+  e: 'ew-resize',
+  w: 'ew-resize'
+};
 
 export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   profile,
@@ -33,12 +63,13 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   previewSegments,
   onSelect,
   onAddShape,
-  onMoveShape,
+  onTransformStart,
+  onTransformShape,
+  onTransformEnd,
   activeLayerId
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [dragOffset, setDragOffset] = useState<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const [interaction, setInteraction] = useState<ActiveInteraction | null>(null);
   const [zoom, setZoom] = useState(1);
 
   const layerMap = new Map(layers.map((l) => [l.id, l]));
@@ -51,18 +82,22 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     const yFromTop = ((clientY - rect.top) / rect.height) * profile.workAreaHeightMm;
     const y = profile.workAreaHeightMm - yFromTop;
     return {
-      x: Math.round(Math.max(0, Math.min(profile.workAreaWidthMm, x))),
-      y: Math.round(Math.max(0, Math.min(profile.workAreaHeightMm, y)))
+      x: Math.round(x * 10) / 10,
+      y: Math.round(y * 10) / 10
     };
   };
 
   const handleCanvasClick = (e: React.MouseEvent<SVGSVGElement>) => {
     if (toolMode === 'select') {
-      if (e.target === svgRef.current) onSelect(null);
+      if (e.target === svgRef.current || (e.target as Element).getAttribute('data-bed-bg') === 'true') {
+        onSelect(null);
+      }
       return;
     }
 
     const pt = clientToMm(e.clientX, e.clientY);
+    const clampedX = Math.max(0, Math.min(profile.workAreaWidthMm, Math.round(pt.x)));
+    const clampedY = Math.max(0, Math.min(profile.workAreaHeightMm, Math.round(pt.y)));
     const id = `shape-${Date.now()}`;
 
     if (toolMode === 'rect') {
@@ -70,8 +105,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         id,
         type: 'rect',
         layerId: activeLayerId,
-        x: Math.max(0, pt.x - 20),
-        y: Math.max(0, pt.y - 12),
+        x: Math.max(0, clampedX - 20),
+        y: Math.max(0, clampedY - 12),
         width: 40,
         height: 24,
         label: 'Retângulo'
@@ -81,8 +116,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         id,
         type: 'ellipse',
         layerId: activeLayerId,
-        x: Math.max(0, pt.x - 15),
-        y: Math.max(0, pt.y - 15),
+        x: Math.max(0, clampedX - 15),
+        y: Math.max(0, clampedY - 15),
         width: 30,
         height: 30,
         label: 'Círculo'
@@ -92,8 +127,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         id,
         type: 'line',
         layerId: activeLayerId,
-        x: pt.x,
-        y: pt.y,
+        x: clampedX,
+        y: clampedY,
         width: 50,
         height: 0,
         label: 'Linha'
@@ -103,11 +138,11 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         id,
         type: 'text',
         layerId: activeLayerId,
-        x: pt.x,
-        y: pt.y,
+        x: clampedX,
+        y: clampedY,
         width: 48,
         height: 14,
-        text: 'ARTILUME',
+        text: 'TENTAK',
         fontSizeMm: 11,
         label: 'Texto'
       });
@@ -115,27 +150,94 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     onSelect(id);
   };
 
-  const handlePointerDownShape = (e: React.PointerEvent, shape: WorkspaceShape) => {
+  const startInteraction = (
+    e: React.PointerEvent,
+    shape: WorkspaceShape,
+    mode: 'move' | 'resize',
+    handle?: ResizeHandle
+  ) => {
     if (toolMode !== 'select') return;
+    e.preventDefault();
     e.stopPropagation();
     onSelect(shape.id);
+
     const pt = clientToMm(e.clientX, e.clientY);
-    setDraggingId(shape.id);
-    setDragOffset({ dx: pt.x - shape.x, dy: pt.y - shape.y });
+    onTransformStart(shape.id);
+
+    try {
+      svgRef.current?.setPointerCapture(e.pointerId);
+    } catch {
+      // Alguns ambientes sinteticos de teste nao suportam pointer capture
+    }
+
+    setInteraction({
+      mode,
+      shapeId: shape.id,
+      handle,
+      pointerId: e.pointerId,
+      startClientMm: pt,
+      startRect: {
+        x: shape.x,
+        y: shape.y,
+        width: shape.width,
+        height: shape.height
+      },
+      lockAspect: Boolean(shape.lockAspect),
+      moved: false
+    });
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!draggingId) return;
+    if (!interaction || interaction.pointerId !== e.pointerId) return;
+    e.preventDefault();
     const pt = clientToMm(e.clientX, e.clientY);
-    onMoveShape(
-      draggingId,
-      Math.max(0, Math.min(profile.workAreaWidthMm - 2, pt.x - dragOffset.dx)),
-      Math.max(0, Math.min(profile.workAreaHeightMm - 2, pt.y - dragOffset.dy))
-    );
+    const dx = pt.x - interaction.startClientMm.x;
+    const dy = pt.y - interaction.startClientMm.y;
+
+    if (!interaction.moved && Math.hypot(dx, dy) < 0.2) return;
+    if (!interaction.moved) {
+      setInteraction((prev) => (prev ? { ...prev, moved: true } : null));
+    }
+
+    if (interaction.mode === 'move') {
+      const next = computeMovedRect(
+        interaction.startRect,
+        dx,
+        dy,
+        profile.workAreaWidthMm,
+        profile.workAreaHeightMm
+      );
+      onTransformShape(interaction.shapeId, next);
+    } else if (interaction.mode === 'resize' && interaction.handle) {
+      // Shift alterna temporariamente a trava de proporcao durante o redimensionamento
+      const effectiveLock = e.shiftKey ? !interaction.lockAspect : interaction.lockAspect;
+      const next = computeResizedRect(
+        interaction.startRect,
+        interaction.handle,
+        dx,
+        dy,
+        effectiveLock,
+        profile.workAreaWidthMm,
+        profile.workAreaHeightMm
+      );
+      onTransformShape(interaction.shapeId, next);
+    }
   };
 
-  const handlePointerUp = () => {
-    setDraggingId(null);
+  const finishInteraction = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!interaction || interaction.pointerId !== e.pointerId) return;
+    try {
+      if (svgRef.current?.hasPointerCapture(e.pointerId)) {
+        svgRef.current.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignora caso ja tenha sido liberado
+    }
+    const { shapeId, mode, moved } = interaction;
+    setInteraction(null);
+    if (moved) {
+      onTransformEnd(shapeId, mode);
+    }
   };
 
   const gridLines: React.ReactNode[] = [];
@@ -150,6 +252,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         y2={profile.workAreaHeightMm}
         stroke={major ? '#2c3444' : '#1d222d'}
         strokeWidth={major ? 0.8 : 0.35}
+        pointerEvents="none"
       />
     );
   }
@@ -164,6 +267,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         y2={y}
         stroke={major ? '#2c3444' : '#1d222d'}
         strokeWidth={major ? 0.8 : 0.35}
+        pointerEvents="none"
       />
     );
   }
@@ -178,7 +282,9 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
       parts.push(`rotate(${-shape.rotation} ${cx} ${cy})`);
     }
     if (shape.flipX || shape.flipY) {
-      parts.push(`translate(${cx} ${cy}) scale(${shape.flipX ? -1 : 1} ${shape.flipY ? -1 : 1}) translate(${-cx} ${-cy})`);
+      parts.push(
+        `translate(${cx} ${cy}) scale(${shape.flipX ? -1 : 1} ${shape.flipY ? -1 : 1}) translate(${-cx} ${-cy})`
+      );
     }
     return parts.join(' ') || undefined;
   };
@@ -189,6 +295,108 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
       ? previewSegments.filter((_, idx) => idx % Math.ceil(previewSegments.length / 4000) === 0)
       : previewSegments;
 
+  const selectedShape = shapes.find((s) => s.id === selectedId) || null;
+  const handleSize = Math.max(2.6, 3.8 / zoom);
+  const hitSize = Math.max(6, 8 / zoom);
+
+  const renderResizeHandles = (shape: WorkspaceShape) => {
+    if (toolMode !== 'select' || shape.type === 'line') return null;
+
+    const svgYTop = toSvgY(shape.y + shape.height);
+    const xLeft = shape.x;
+    const xMid = shape.x + shape.width / 2;
+    const xRight = shape.x + shape.width;
+    const yTop = svgYTop;
+    const yMid = svgYTop + shape.height / 2;
+    const yBottom = svgYTop + shape.height;
+
+    const handles: Array<{ id: ResizeHandle; cx: number; cy: number }> = [
+      { id: 'nw', cx: xLeft, cy: yTop },
+      { id: 'n', cx: xMid, cy: yTop },
+      { id: 'ne', cx: xRight, cy: yTop },
+      { id: 'e', cx: xRight, cy: yMid },
+      { id: 'se', cx: xRight, cy: yBottom },
+      { id: 's', cx: xMid, cy: yBottom },
+      { id: 'sw', cx: xLeft, cy: yBottom },
+      { id: 'w', cx: xLeft, cy: yMid }
+    ];
+
+    const isInteractingThis = interaction?.shapeId === shape.id && interaction.moved;
+    const badgeText =
+      interaction?.mode === 'resize'
+        ? `${shape.width.toFixed(1)} × ${shape.height.toFixed(1)} mm`
+        : `X ${shape.x.toFixed(1)} · Y ${shape.y.toFixed(1)} mm`;
+
+    return (
+      <g>
+        <rect
+          x={xLeft}
+          y={yTop}
+          width={shape.width}
+          height={shape.height}
+          fill="none"
+          stroke="#f97316"
+          strokeWidth={0.9 / zoom}
+          strokeDasharray={`${3 / zoom} ${2 / zoom}`}
+          pointerEvents="none"
+        />
+
+        {handles.map((h) => (
+          <g
+            key={h.id}
+            style={{ cursor: HANDLE_CURSORS[h.id] }}
+            onPointerDown={(e) => startInteraction(e, shape, 'resize', h.id)}
+          >
+            {/* Area de toque ampliada invisivel */}
+            <rect
+              x={h.cx - hitSize / 2}
+              y={h.cy - hitSize / 2}
+              width={hitSize}
+              height={hitSize}
+              fill="transparent"
+            />
+            {/* Alca visivel */}
+            <rect
+              x={h.cx - handleSize / 2}
+              y={h.cy - handleSize / 2}
+              width={handleSize}
+              height={handleSize}
+              rx={0.7 / zoom}
+              fill="#0f172a"
+              stroke="#f97316"
+              strokeWidth={0.9 / zoom}
+            />
+          </g>
+        ))}
+
+        {isInteractingThis && (
+          <g pointerEvents="none" transform={`translate(${xMid}, ${Math.max(8, yTop - 6 / zoom)})`}>
+            <rect
+              x={-26 / zoom}
+              y={-5.5 / zoom}
+              width={52 / zoom}
+              height={8.5 / zoom}
+              rx={2 / zoom}
+              fill="#0f172aee"
+              stroke="#f97316"
+              strokeWidth={0.5 / zoom}
+            />
+            <text
+              x={0}
+              y={0.6 / zoom}
+              textAnchor="middle"
+              fill="#f8fafc"
+              fontSize={4.4 / zoom}
+              fontWeight="600"
+            >
+              {badgeText}
+            </text>
+          </g>
+        )}
+      </g>
+    );
+  };
+
   return (
     <div className="canvas-wrapper">
       <div className="canvas-hud">
@@ -196,7 +404,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         <span>
           {showPreview
             ? `Preview Ativo (${previewSegments.length} segmentos · vermelho=laser · azul=deslocamento)`
-            : 'Origem: Inferior Esquerda (0, 0)'}
+            : 'Arraste para mover · Puxe as alças laranja para redimensionar'}
         </span>
         <div className="zoom-controls">
           <button type="button" onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))}>-</button>
@@ -212,18 +420,28 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
           viewBox={`0 0 ${profile.workAreaWidthMm} ${profile.workAreaHeightMm}`}
           style={{
             width: `${Math.round(520 * (profile.workAreaWidthMm / Math.max(profile.workAreaWidthMm, profile.workAreaHeightMm)) * zoom)}px`,
-            height: `${Math.round(520 * (profile.workAreaHeightMm / Math.max(profile.workAreaWidthMm, profile.workAreaHeightMm)) * zoom)}px`
+            height: `${Math.round(520 * (profile.workAreaHeightMm / Math.max(profile.workAreaWidthMm, profile.workAreaHeightMm)) * zoom)}px`,
+            touchAction: 'none',
+            userSelect: 'none'
           }}
           onClick={handleCanvasClick}
           onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerLeave={handlePointerUp}
+          onPointerUp={finishInteraction}
+          onPointerCancel={finishInteraction}
+          onDragStart={(e) => e.preventDefault()}
         >
-          <rect width={profile.workAreaWidthMm} height={profile.workAreaHeightMm} fill="#0e1117" />
+          <rect
+            data-bed-bg="true"
+            width={profile.workAreaWidthMm}
+            height={profile.workAreaHeightMm}
+            fill="#0e1117"
+          />
           {gridLines}
 
-          <circle cx={3} cy={profile.workAreaHeightMm - 3} r={2.2} fill="#22c55e" />
-          <text x={7} y={profile.workAreaHeightMm - 1.5} fill="#94a3b8" fontSize="6">0,0</text>
+          <circle cx={3} cy={profile.workAreaHeightMm - 3} r={2.2} fill="#22c55e" pointerEvents="none" />
+          <text x={7} y={profile.workAreaHeightMm - 1.5} fill="#94a3b8" fontSize="6" pointerEvents="none">
+            0,0
+          </text>
 
           {shapes.map((shape) => {
             const layer = layerMap.get(shape.layerId);
@@ -232,6 +450,12 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             const isSelected = shape.id === selectedId;
             const opacity = layer?.enabled === false ? 0.25 : 1;
             const transform = shapeTransformAttr(shape);
+            const moveCursor =
+              toolMode === 'select'
+                ? interaction?.mode === 'move' && interaction.shapeId === shape.id
+                  ? 'grabbing'
+                  : 'grab'
+                : 'crosshair';
 
             if (shape.type === 'rect') {
               const svgY = toSvgY(shape.y + shape.height);
@@ -240,8 +464,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   key={shape.id}
                   opacity={opacity}
                   transform={transform}
-                  onPointerDown={(e) => handlePointerDownShape(e, shape)}
-                  style={{ cursor: toolMode === 'select' ? 'move' : 'crosshair' }}
+                  onPointerDown={(e) => startInteraction(e, shape, 'move')}
+                  style={{ cursor: moveCursor }}
                 >
                   <rect
                     x={shape.x}
@@ -249,9 +473,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                     width={shape.width}
                     height={shape.height}
                     fill={fill}
-                    stroke={stroke}
-                    strokeWidth={isSelected ? 1.6 : 1}
-                    strokeDasharray={isSelected ? '4 2' : undefined}
+                    stroke={isSelected ? '#ffffff' : stroke}
+                    strokeWidth={isSelected ? 1.4 : 0.9}
                   />
                 </g>
               );
@@ -265,18 +488,17 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   key={shape.id}
                   opacity={opacity}
                   transform={transform}
-                  onPointerDown={(e) => handlePointerDownShape(e, shape)}
-                  style={{ cursor: toolMode === 'select' ? 'move' : 'crosshair' }}
+                  onPointerDown={(e) => startInteraction(e, shape, 'move')}
+                  style={{ cursor: moveCursor }}
                 >
                   <ellipse
                     cx={cx}
                     cy={cy}
-                    rx={Math.abs(shape.width) / 2}
-                    ry={Math.abs(shape.height) / 2}
+                    rx={shape.width / 2}
+                    ry={shape.height / 2}
                     fill={fill}
-                    stroke={stroke}
-                    strokeWidth={isSelected ? 1.6 : 1}
-                    strokeDasharray={isSelected ? '4 2' : undefined}
+                    stroke={isSelected ? '#ffffff' : stroke}
+                    strokeWidth={isSelected ? 1.4 : 0.9}
                   />
                 </g>
               );
@@ -288,16 +510,16 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   key={shape.id}
                   opacity={opacity}
                   transform={transform}
-                  onPointerDown={(e) => handlePointerDownShape(e, shape)}
-                  style={{ cursor: toolMode === 'select' ? 'move' : 'crosshair' }}
+                  onPointerDown={(e) => startInteraction(e, shape, 'move')}
+                  style={{ cursor: moveCursor }}
                 >
                   <line
                     x1={shape.x}
                     y1={toSvgY(shape.y)}
                     x2={shape.x + shape.width}
                     y2={toSvgY(shape.y + shape.height)}
-                    stroke={stroke}
-                    strokeWidth={isSelected ? 2 : 1.3}
+                    stroke={isSelected ? '#ffffff' : stroke}
+                    strokeWidth={isSelected ? 1.8 : 1.1}
                   />
                 </g>
               );
@@ -310,8 +532,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   key={shape.id}
                   opacity={opacity}
                   transform={transform}
-                  onPointerDown={(e) => handlePointerDownShape(e, shape)}
-                  style={{ cursor: toolMode === 'select' ? 'move' : 'crosshair' }}
+                  onPointerDown={(e) => startInteraction(e, shape, 'move')}
+                  style={{ cursor: moveCursor }}
                 >
                   <rect
                     x={shape.x}
@@ -329,6 +551,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                     fill={stroke}
                     fontSize={shape.fontSizeMm}
                     fontWeight="bold"
+                    style={{ pointerEvents: 'none', userSelect: 'none' }}
                   >
                     {shape.text}
                   </text>
@@ -354,21 +577,17 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   key={shape.id}
                   opacity={opacity}
                   transform={transform}
-                  onPointerDown={(e) => handlePointerDownShape(e, shape)}
-                  style={{ cursor: toolMode === 'select' ? 'move' : 'crosshair' }}
+                  onPointerDown={(e) => startInteraction(e, shape, 'move')}
+                  style={{ cursor: moveCursor }}
                 >
-                  {isSelected && (
-                    <rect
-                      x={shape.x}
-                      y={svgYTop}
-                      width={shape.width}
-                      height={shape.height}
-                      fill="transparent"
-                      stroke="#ffffff"
-                      strokeWidth={0.7}
-                      strokeDasharray="3 2"
-                    />
-                  )}
+                  <rect
+                    x={shape.x}
+                    y={svgYTop}
+                    width={shape.width}
+                    height={shape.height}
+                    fill="transparent"
+                    stroke="none"
+                  />
                   {shape.polylines.map((pl, idx) => (
                     <polyline
                       key={idx}
@@ -391,8 +610,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   key={shape.id}
                   opacity={opacity}
                   transform={transform}
-                  onPointerDown={(e) => handlePointerDownShape(e, shape)}
-                  style={{ cursor: toolMode === 'select' ? 'move' : 'crosshair' }}
+                  onPointerDown={(e) => startInteraction(e, shape, 'move')}
+                  style={{ cursor: moveCursor }}
                 >
                   <image
                     href={shape.previewDataUrl || shape.dataUrl}
@@ -401,16 +620,17 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                     width={shape.width}
                     height={shape.height}
                     preserveAspectRatio="none"
+                    style={{ pointerEvents: 'none', userSelect: 'none' }}
                   />
+                  {/* Hitbox transparente sobre a imagem para garantir arraste sem conflito nativo */}
                   <rect
                     x={shape.x}
                     y={svgY}
                     width={shape.width}
                     height={shape.height}
-                    fill="none"
+                    fill="transparent"
                     stroke={isSelected ? '#f97316' : '#475569'}
-                    strokeWidth={isSelected ? 1.4 : 0.7}
-                    strokeDasharray={isSelected ? '4 2' : undefined}
+                    strokeWidth={isSelected ? 1.1 : 0.7}
                   />
                 </g>
               );
@@ -418,6 +638,9 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
 
             return null;
           })}
+
+          {/* Alcas de redimensionamento do objeto selecionado */}
+          {selectedShape && renderResizeHandles(selectedShape)}
 
           {/* Camada de Preview do Percurso do Laser */}
           {showPreview && (

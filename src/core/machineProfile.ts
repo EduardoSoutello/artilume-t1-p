@@ -1,4 +1,6 @@
-import type { LaserLayer, MachineProfile, WorkspaceShape } from '../types/workspace';
+﻿import type { LaserLayer, MachineProfile, WorkspaceShape } from '../types/workspace';
+import { DEFAULT_RASTER_SETTINGS } from './materialPresets';
+import tentakLogoUrl from '../assets/logo-tentak.png';
 
 export const ARTILUME_T1P_PROFILE: MachineProfile = {
   name: 'Artilume T1-P (12W)',
@@ -66,35 +68,18 @@ export const DEFAULT_LAYERS: LaserLayer[] = [
 
 export const INITIAL_SHAPES: WorkspaceShape[] = [
   {
-    id: 'shape-1',
-    type: 'rect',
-    layerId: 'layer-c00',
-    x: 20,
-    y: 40,
-    width: 110,
-    height: 70,
-    label: 'Moldura externa'
-  },
-  {
-    id: 'shape-2',
-    type: 'ellipse',
-    layerId: 'layer-c01',
-    x: 32,
-    y: 58,
-    width: 34,
-    height: 34,
-    label: 'Emblema'
-  },
-  {
-    id: 'shape-3',
-    type: 'text',
+    id: 'tentak-logo',
+    type: 'image',
     layerId: 'layer-c02',
-    x: 74,
-    y: 79,
-    width: 44,
-    height: 16,
-    text: 'T1-P',
-    fontSizeMm: 14,
-    label: 'Texto T1-P'
+    x: 20,
+    y: 73.3,
+    width: 110,
+    height: 53.4,
+    lockAspect: true,
+    label: 'Logo Tentak',
+    dataUrl: tentakLogoUrl,
+    naturalWidth: 1418,
+    naturalHeight: 688,
+    raster: { ...DEFAULT_RASTER_SETTINGS }
   }
 ];
