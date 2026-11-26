@@ -698,13 +698,9 @@ export const App: React.FC = () => {
           onTransformStart={() => {
             transformSnapshotRef.current = shapesRef.current;
           }}
-          onTransformShape={(id, rect) => {
+          onTransformShape={(id, patch) => {
             setShapes((prev) =>
-              prev.map((s) =>
-                s.id === id
-                  ? { ...s, x: rect.x, y: rect.y, width: rect.width, height: rect.height }
-                  : s
-              )
+              prev.map((s) => (s.id === id ? ({ ...s, ...patch } as WorkspaceShape) : s))
             );
           }}
           onTransformEnd={(id, mode) => {

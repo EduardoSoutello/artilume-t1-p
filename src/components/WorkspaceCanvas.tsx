@@ -1,7 +1,8 @@
-﻿import React, { useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   computeMovedRect,
   computeResizedRect,
+  computeRotatedDegrees,
   type RectMm,
   type ResizeHandle
 } from '../core/canvasTransform';
@@ -12,6 +13,8 @@ import type {
   ToolMode,
   WorkspaceShape
 } from '../types/workspace';
+
+export type TransformPatch = Partial<RectMm> & { rotation?: number };
 
 interface WorkspaceCanvasProps {
   profile: MachineProfile;
@@ -25,18 +28,19 @@ interface WorkspaceCanvasProps {
   onSelect: (id: string | null) => void;
   onAddShape: (shape: WorkspaceShape) => void;
   onTransformStart: (id: string) => void;
-  onTransformShape: (id: string, next: RectMm) => void;
-  onTransformEnd: (id: string, mode: 'move' | 'resize') => void;
+  onTransformShape: (id: string, next: TransformPatch) => void;
+  onTransformEnd: (id: string, mode: 'move' | 'resize' | 'rotate') => void;
   activeLayerId: string;
 }
 
 interface ActiveInteraction {
-  mode: 'move' | 'resize';
+  mode: 'move' | 'resize' | 'rotate';
   shapeId: string;
   handle?: ResizeHandle;
   pointerId: number;
   startClientMm: { x: number; y: number };
   startRect: RectMm;
+  startRotation: number;
   lockAspect: boolean;
   moved: boolean;
 }
@@ -87,13 +91,15 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     };
   };
 
-  const handleCanvasClick = (e: React.MouseEvent<SVGSVGElement>) => {
+  const handleBackgroundPointerDown = (e: React.PointerEvent<SVGRectElement>) => {
     if (toolMode === 'select') {
-      if (e.target === svgRef.current || (e.target as Element).getAttribute('data-bed-bg') === 'true') {
-        onSelect(null);
-      }
-      return;
+      e.stopPropagation();
+      onSelect(null);
     }
+  };
+
+  const handleCanvasClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (toolMode === 'select') return;
 
     const pt = clientToMm(e.clientX, e.clientY);
     const clampedX = Math.max(0, Math.min(profile.workAreaWidthMm, Math.round(pt.x)));
@@ -153,7 +159,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   const startInteraction = (
     e: React.PointerEvent,
     shape: WorkspaceShape,
-    mode: 'move' | 'resize',
+    mode: 'move' | 'resize' | 'rotate',
     handle?: ResizeHandle
   ) => {
     if (toolMode !== 'select') return;
@@ -182,6 +188,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         width: shape.width,
         height: shape.height
       },
+      startRotation: shape.rotation || 0,
       lockAspect: Boolean(shape.lockAspect),
       moved: false
     });
@@ -218,9 +225,23 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         dy,
         effectiveLock,
         profile.workAreaWidthMm,
-        profile.workAreaHeightMm
+        profile.workAreaHeightMm,
+        interaction.startRotation
       );
       onTransformShape(interaction.shapeId, next);
+    } else if (interaction.mode === 'rotate') {
+      const center = {
+        x: interaction.startRect.x + interaction.startRect.width / 2,
+        y: interaction.startRect.y + interaction.startRect.height / 2
+      };
+      const nextRotation = computeRotatedDegrees(
+        center,
+        interaction.startClientMm,
+        pt,
+        interaction.startRotation,
+        e.shiftKey
+      );
+      onTransformShape(interaction.shapeId, { rotation: nextRotation });
     }
   };
 
@@ -321,53 +342,101 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
       { id: 'w', cx: xLeft, cy: yMid }
     ];
 
+    const overlayTransform = shape.rotation ? `rotate(${-shape.rotation} ${xMid} ${yMid})` : undefined;
+    const rotOffset = Math.max(5.5, 7 / zoom);
+    const rotX = xRight + rotOffset;
+    const rotY = yTop - rotOffset;
+    const rotRadius = Math.max(2.2, 3.1 / zoom);
+
     const isInteractingThis = interaction?.shapeId === shape.id && interaction.moved;
     const badgeText =
       interaction?.mode === 'resize'
         ? `${shape.width.toFixed(1)} × ${shape.height.toFixed(1)} mm`
-        : `X ${shape.x.toFixed(1)} · Y ${shape.y.toFixed(1)} mm`;
+        : interaction?.mode === 'rotate'
+          ? `${Math.round(shape.rotation || 0)}°`
+          : `X ${shape.x.toFixed(1)} · Y ${shape.y.toFixed(1)} mm`;
 
     return (
       <g>
-        <rect
-          x={xLeft}
-          y={yTop}
-          width={shape.width}
-          height={shape.height}
-          fill="none"
-          stroke="#f97316"
-          strokeWidth={0.9 / zoom}
-          strokeDasharray={`${3 / zoom} ${2 / zoom}`}
-          pointerEvents="none"
-        />
+        <g transform={overlayTransform}>
+          <rect
+            x={xLeft}
+            y={yTop}
+            width={shape.width}
+            height={shape.height}
+            fill="none"
+            stroke="#f97316"
+            strokeWidth={0.9 / zoom}
+            strokeDasharray={`${3 / zoom} ${2 / zoom}`}
+            pointerEvents="none"
+          />
 
-        {handles.map((h) => (
+          {/* Haste + Alca circular de rotacao no canto superior direito */}
+          <line
+            x1={xRight}
+            y1={yTop}
+            x2={rotX}
+            y2={rotY}
+            stroke="#38bdf8"
+            strokeWidth={0.8 / zoom}
+            strokeDasharray={`${1.6 / zoom} ${1.2 / zoom}`}
+            pointerEvents="none"
+          />
           <g
-            key={h.id}
-            style={{ cursor: HANDLE_CURSORS[h.id] }}
-            onPointerDown={(e) => startInteraction(e, shape, 'resize', h.id)}
+            style={{
+              cursor:
+                interaction?.mode === 'rotate' && interaction.shapeId === shape.id
+                  ? 'grabbing'
+                  : 'grab'
+            }}
+            onPointerDown={(e) => startInteraction(e, shape, 'rotate')}
           >
-            {/* Area de toque ampliada invisivel */}
-            <rect
-              x={h.cx - hitSize / 2}
-              y={h.cy - hitSize / 2}
-              width={hitSize}
-              height={hitSize}
-              fill="transparent"
-            />
-            {/* Alca visivel */}
-            <rect
-              x={h.cx - handleSize / 2}
-              y={h.cy - handleSize / 2}
-              width={handleSize}
-              height={handleSize}
-              rx={0.7 / zoom}
+            <title>Arraste para rotacionar (Shift = passos de 15°)</title>
+            <circle cx={rotX} cy={rotY} r={hitSize * 0.75} fill="transparent" />
+            <circle
+              cx={rotX}
+              cy={rotY}
+              r={rotRadius}
               fill="#0f172a"
-              stroke="#f97316"
-              strokeWidth={0.9 / zoom}
+              stroke="#38bdf8"
+              strokeWidth={0.95 / zoom}
+            />
+            <path
+              d={`M ${rotX - rotRadius * 0.45} ${rotY - rotRadius * 0.15} A ${rotRadius * 0.5} ${rotRadius * 0.5} 0 1 1 ${rotX + rotRadius * 0.35} ${rotY + rotRadius * 0.35}`}
+              fill="none"
+              stroke="#38bdf8"
+              strokeWidth={0.75 / zoom}
+              strokeLinecap="round"
+              pointerEvents="none"
             />
           </g>
-        ))}
+
+          {handles.map((h) => (
+            <g
+              key={h.id}
+              style={{ cursor: HANDLE_CURSORS[h.id] }}
+              onPointerDown={(e) => startInteraction(e, shape, 'resize', h.id)}
+            >
+              <rect
+                x={h.cx - hitSize / 2}
+                y={h.cy - hitSize / 2}
+                width={hitSize}
+                height={hitSize}
+                fill="transparent"
+              />
+              <rect
+                x={h.cx - handleSize / 2}
+                y={h.cy - handleSize / 2}
+                width={handleSize}
+                height={handleSize}
+                rx={0.7 / zoom}
+                fill="#0f172a"
+                stroke="#f97316"
+                strokeWidth={0.9 / zoom}
+              />
+            </g>
+          ))}
+        </g>
 
         {isInteractingThis && (
           <g pointerEvents="none" transform={`translate(${xMid}, ${Math.max(8, yTop - 6 / zoom)})`}>
@@ -404,7 +473,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         <span>
           {showPreview
             ? `Preview Ativo (${previewSegments.length} segmentos · vermelho=laser · azul=deslocamento)`
-            : 'Arraste para mover · Puxe as alças laranja para redimensionar'}
+            : 'Arraste para mover · Alças laranja = redimensionar · Bolinha azul = rotacionar'}
         </span>
         <div className="zoom-controls">
           <button type="button" onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))}>-</button>
@@ -435,6 +504,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             width={profile.workAreaWidthMm}
             height={profile.workAreaHeightMm}
             fill="#0e1117"
+            onPointerDown={handleBackgroundPointerDown}
           />
           {gridLines}
 
