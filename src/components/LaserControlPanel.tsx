@@ -65,7 +65,7 @@ export const LaserControlPanel: React.FC<LaserControlPanelProps> = ({
             onChange={(e) => onChangeConfig({ kind: e.target.value as ConnectionKind })}
           >
             <option value="simulator">Simulador Local (Seguro)</option>
-            <option value="wifi-http">Wi-Fi HTTP (ESP32 AP / STA)</option>
+            <option value="wifi-http">Wi-Fi HTTP (ESP32 AP / STA · Android sem conexão)</option>
             <option value="tcp-grbl">TCP GRBL :8080 (Windows Desktop)</option>
             <option value="usb-serial">USB Serial CH340 (Windows)</option>
           </select>
@@ -111,7 +111,7 @@ export const LaserControlPanel: React.FC<LaserControlPanelProps> = ({
             />
             <span>
               <Wifi size={14} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-              Android: manter 4G/5G ativo ao conectar no AP ({config.ssid})
+              Android (em desenvolvimento — ainda sem conexão ativa): manter 4G/5G no AP ({config.ssid})
             </span>
           </label>
         )}
