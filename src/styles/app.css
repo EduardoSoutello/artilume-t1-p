@@ -184,7 +184,7 @@ html, body, #root {
   overflow: auto;
   display: grid;
   place-items: center;
-  padding: 18px;
+  padding: 12px;
 }
 
 .laser-bed {
@@ -700,7 +700,7 @@ html, body, #root {
 }
 
 .modal-body {
-  padding: 18px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 14px;

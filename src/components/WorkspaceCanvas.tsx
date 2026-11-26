@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   computeMovedRect,
   computeResizedRect,
@@ -73,8 +73,37 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   activeLayerId
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const [interaction, setInteraction] = useState<ActiveInteraction | null>(null);
   const [zoom, setZoom] = useState(1);
+  const [viewport, setViewport] = useState<{ width: number; height: number }>({ width: 720, height: 760 });
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      if (el.clientWidth > 0 && el.clientHeight > 0) {
+        setViewport({ width: el.clientWidth, height: el.clientHeight });
+      }
+    };
+    updateSize();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateSize);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
+  }, []);
+
+  const availW = Math.max(240, viewport.width - 28);
+  const availH = Math.max(240, viewport.height - 28);
+  const fitPxPerMm = Math.min(
+    availW / Math.max(1, profile.workAreaWidthMm),
+    availH / Math.max(1, profile.workAreaHeightMm)
+  );
+  const svgWidthPx = Math.round(profile.workAreaWidthMm * fitPxPerMm * zoom);
+  const svgHeightPx = Math.round(profile.workAreaHeightMm * fitPxPerMm * zoom);
 
   const layerMap = new Map(layers.map((l) => [l.id, l]));
 
@@ -476,20 +505,31 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             : 'Arraste para mover · Alças laranja = redimensionar · Bolinha azul = rotacionar'}
         </span>
         <div className="zoom-controls">
-          <button type="button" onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))}>-</button>
-          <span>{Math.round(zoom * 100)}%</span>
-          <button type="button" onClick={() => setZoom((z) => Math.min(2.2, +(z + 0.15).toFixed(2)))}>+</button>
+          <button type="button" onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.15).toFixed(2)))}>-</button>
+          <button type="button" onClick={() => setZoom(1)} title="Ajustar mesa ao quadro">
+            {Math.round(zoom * 100)}%
+          </button>
+          <button type="button" onClick={() => setZoom((z) => Math.min(3, +(z + 0.15).toFixed(2)))}>+</button>
         </div>
       </div>
 
-      <div className="canvas-scroll">
+      <div
+        ref={scrollRef}
+        className="canvas-scroll"
+        onWheel={(e) => {
+          if (!e.ctrlKey) return;
+          e.preventDefault();
+          const delta = e.deltaY < 0 ? 0.12 : -0.12;
+          setZoom((z) => Math.max(0.5, Math.min(3, +(z + delta).toFixed(2))));
+        }}
+      >
         <svg
           ref={svgRef}
           className="laser-bed"
           viewBox={`0 0 ${profile.workAreaWidthMm} ${profile.workAreaHeightMm}`}
           style={{
-            width: `${Math.round(520 * (profile.workAreaWidthMm / Math.max(profile.workAreaWidthMm, profile.workAreaHeightMm)) * zoom)}px`,
-            height: `${Math.round(520 * (profile.workAreaHeightMm / Math.max(profile.workAreaWidthMm, profile.workAreaHeightMm)) * zoom)}px`,
+            width: `${svgWidthPx}px`,
+            height: `${svgHeightPx}px`,
             touchAction: 'none',
             userSelect: 'none'
           }}
